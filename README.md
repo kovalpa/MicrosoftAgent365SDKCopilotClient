@@ -15,7 +15,7 @@ The default Copilot Studio webchat widget offers limited customization. This pro
 ## Features
 
 ### Core Chat
-- **Real-time streaming** — responses stream token-by-token via the Copilot Studio Direct Line protocol, with accumulated text rendering and Markdown support
+- **Real-time streaming** — responses stream token-by-token via the Copilot Studio Direct to Engine approach, with accumulated text rendering and Markdown support
 - **Adaptive Card rendering** — full support for Copilot Studio adaptive cards (forms, inputs, submit actions) with bidirectional invoke handling
 - **Conversation management** — start new conversations, reset state, and maintain conversation continuity through the `CopilotClient`
 - **Authentication** — integrated with `Microsoft.Identity.Web` for authorized access with user profile display (initials avatar)
@@ -92,8 +92,9 @@ Splits messages into **previous turns** and **current turn** (last user message 
 ## Prerequisites
 
 - [.NET 8.0 SDK](https://dotnet.microsoft.com/download) or later
-- A [Microsoft Copilot Studio](https://copilotstudio.microsoft.com) agent with Direct Line channel configured
+- A [Microsoft Copilot Studio](https://copilotstudio.microsoft.com) agent.
 - Azure AD app registration for authentication
+- Use standard Copilot Studio "Authenticate with Microsoft" method.
 
 ## Getting Started
 
@@ -118,8 +119,6 @@ Splits messages into **previous turns** and **current turn** (last user message 
    }
    ```
 
-Use standard Copilot Studio "Authenticate with Microsoft" method. 
-
 Your application requires the following permissions to authenticate users and communicate with Copilot Studio:
 
 | Permission | API | Type | Purpose |
@@ -139,7 +138,7 @@ All permissions are **delegated** and do not require admin consent, meaning user
 
 | Package | Purpose |
 |---|---|
-| `Microsoft.Agents.CopilotStudio.Client` | Copilot Studio Direct Line communication |
+| `Microsoft.Agents.CopilotStudio.Client` | Copilot Studio Direct-To-Engine communication |
 | `Microsoft.Extensions.AI` | `IChatClient` abstraction for chat completions |
 | `Microsoft.Identity.Web` | Azure AD authentication |
 | `Markdig` | Markdown to HTML rendering |
