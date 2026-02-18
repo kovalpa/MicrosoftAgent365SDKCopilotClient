@@ -1,0 +1,98 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using System.Security.Claims
+
+<div class="chat-header-container">
+    <div class="chat-header-inner">
+        <div class="chat-header-left">
+            <!-- Microsoft Logo -->
+            <svg class="microsoft-logo" width="24" height="24" viewBox="0 0 23 23" xmlns="http://www.w3.org/2000/svg">
+                <rect x="0" y="0" width="11" height="11" fill="#F25022" />
+                <rect x="12" y="0" width="11" height="11" fill="#7FBA00" />
+                <rect x="0" y="12" width="11" height="11" fill="#00A4EF" />
+                <rect x="12" y="12" width="11" height="11" fill="#FFB900" />
+            </svg>
+            <div class="chat-header-title-container">
+                <h1 class="chat-header-title">ISD</h1>
+            </div>
+        </div>
+        <div class="chat-header-controls">
+            <!-- Show Reasoning Toggle -->
+            <label class="toggle-label" title="Show agent reasoning and informative messages">
+                <span class="toggle-text">Persist reasoning</span>
+                <div class="toggle-switch @(ShowInformativeMessages ? "toggle-on" : "")" @onclick="OnToggleInformativeMessages">
+                    <div class="toggle-knob"></div>
+                </div>
+            </label>
+
+            <button class="new-chat-btn" @onclick="@OnNewChat" title="Start a new conversation">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="new-chat-icon">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                <span>New Conversation</span>
+            </button>
+
+            <!-- User Profile Section -->
+            <AuthorizeView>
+                <Authorized>
+                    <div class="user-profile">
+                        <div class="user-avatar" title="@GetUserEmail(context.User)">
+                            @GetUserInitials(context.User)
+                        </div>
+                        <div class="user-info">
+                            <span class="user-name">@GetUserDisplayName(context.User)</span>
+                        </div>
+                        <a href="Account/SignOut" class="sign-out-btn" title="Sign out">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
+                            </svg>
+                        </a>
+                    </div>
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public EventCallback OnNewChat { get; set; }
+
+    [Parameter]
+    public bool ShowInformativeMessages { get; set; }
+
+    [Parameter]
+    public EventCallback OnToggleInformativeMessages { get; set; }
+
+    private string GetUserDisplayName(ClaimsPrincipal user)
+    {
+        // Try different claim types for the display name
+        return user.FindFirst("name")?.Value
+            ?? user.FindFirst(ClaimTypes.Name)?.Value
+            ?? user.FindFirst("preferred_username")?.Value
+            ?? user.Identity?.Name
+            ?? "User";
+    }
+
+    private string GetUserEmail(ClaimsPrincipal user)
+    {
+        return user.FindFirst("preferred_username")?.Value
+            ?? user.FindFirst(ClaimTypes.Email)?.Value
+            ?? user.FindFirst(ClaimTypes.Upn)?.Value
+            ?? "";
+    }
+
+    private string GetUserInitials(ClaimsPrincipal user)
+    {
+        var name = GetUserDisplayName(user);
+
+        if (string.IsNullOrEmpty(name) || name == "User")
+            return "U";
+
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        if (parts.Length >= 2)
+            return $"{parts[0][0]}{parts[^1][0]}".ToUpper();
+
+        return name.Length >= 2 ? name[..2].ToUpper() : name.ToUpper();
+    }
+}

@@ -1,0 +1,224 @@
+﻿@page "/"
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@using System.ComponentModel
+@using m365SdkCsClient.Services
+@using Microsoft.Agents.Core.Models
+@using Microsoft.Identity.Web
+@using Microsoft.Extensions.AI
+@inject IChatClient ChatClient
+@inject CopilotStudioIChatClient CopilotStudioClient
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>Chat</PageTitle>
+
+<ChatHeader OnNewChat="@ResetConversationAsync"
+            ShowInformativeMessages="@showInformativeMessages"
+            OnToggleInformativeMessages="@ToggleInformativeMessages" />
+
+<div class="chat-messages-container">
+    <ChatMessageList Messages="@messages"
+                     InProgressMessage="@currentResponseMessage"
+                     IsWaiting="@isWaitingForResponse"
+                     OnAdaptiveCardInvokeAction="@OnAdaptiveCardInvokeAction">
+        <NoMessagesContent>
+            <div>
+                M365 Agent SDK based custom UI for Copilot Studio Chat
+            </div>
+        </NoMessagesContent>
+    </ChatMessageList>
+</div>
+
+<div class="chat-input-container">
+    <ChatInput OnSend="@AddUserMessageAsync" @ref="@chatInput" IsDisabled="@isProcessing" />
+</div>
+
+@code {
+    private readonly ChatOptions chatOptions = new();
+    private readonly List<ChatMessage> messages = new();
+    private CancellationTokenSource? currentResponseCancellation;
+    private ChatMessage? currentResponseMessage;
+    private ChatInput? chatInput;
+    private bool isWaitingForResponse = false;
+    private bool isProcessing = false;
+    private bool showInformativeMessages = false;
+
+    private void ToggleInformativeMessages()
+    {
+        showInformativeMessages = !showInformativeMessages;
+    }
+
+    private async Task AddUserMessageAsync(ChatMessage userMessage)
+    {
+        messages.Add(userMessage);
+        await chatInput!.FocusAsync();
+
+        currentResponseCancellation = new CancellationTokenSource();
+
+        var streamingUpdates = ChatClient.GetStreamingResponseAsync(
+            [.. messages],
+            chatOptions,
+            currentResponseCancellation.Token
+        );
+
+        isProcessing = true;
+        try
+        {
+            await ProcessStreamingResponseAsync(streamingUpdates);
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private async Task OnAdaptiveCardInvokeAction(Activity invokeActivity)
+    {
+        currentResponseCancellation = new CancellationTokenSource();
+
+        var streamingUpdates = CopilotStudioClient.SendAdaptiveCardResponseAsync(
+            invokeActivity,
+            currentResponseCancellation.Token
+        );
+
+        isProcessing = true;
+        try
+        {
+            await ProcessStreamingResponseAsync(streamingUpdates);
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    /// <summary>
+    /// Common method to process streaming responses
+    /// </summary>
+    private async Task ProcessStreamingResponseAsync(IAsyncEnumerable<ChatResponseUpdate> updates)
+    {
+        isWaitingForResponse = true;
+        var responseText = new TextContent("");
+        var responseContents = new List<AIContent> { responseText };
+        currentResponseMessage = new ChatMessage(ChatRole.Assistant, responseContents);
+
+        StateHasChanged();
+
+        try
+        {
+            await foreach (var update in updates)
+            {
+                ProcessUpdateContents(update, responseText, responseContents);
+
+                ChatMessageItem.NotifyChanged(currentResponseMessage);
+                StateHasChanged();
+                await Task.Yield();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when conversation is reset while streaming
+        }
+        catch (Exception ex)
+        {
+            responseText.Text = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isWaitingForResponse = false;
+        }
+
+        // If reset cleared currentResponseMessage during cancellation, bail out
+        if (currentResponseMessage is null)
+        {
+            currentResponseCancellation?.Dispose();
+            currentResponseCancellation = null;
+            return;
+        }
+
+        // Cleanup: remove informative messages only if toggle is off
+        if (!showInformativeMessages)
+        {
+            responseContents.RemoveAll(c => c is FunctionCallContent { CallId: "InformativeMessage" });
+            responseContents.RemoveAll(c => c is FunctionCallContent { CallId: "ToolCallInfo" });
+        }
+
+        // Store final response
+        messages.Add(currentResponseMessage);
+        currentResponseMessage = null;
+
+        // Dispose the cancellation token source
+        currentResponseCancellation?.Dispose();
+        currentResponseCancellation = null;
+    }
+
+    private void ProcessUpdateContents(
+        ChatResponseUpdate update,
+        TextContent responseText,
+        List<AIContent> responseContents)
+    {
+        foreach (var content in update.Contents)
+        {
+            switch (content)
+            {
+                case TextContent { Text: { Length: > 0 } text }:
+                    isWaitingForResponse = false;
+                    responseText.Text = text;
+                    break;
+
+                case FunctionCallContent { CallId: "InformativeMessage" } infoContent:
+                    // Replace existing informative message in place  single slot, not accumulating
+                    var existingIndex = responseContents.FindIndex(
+                        c => c is FunctionCallContent { CallId: "InformativeMessage" });
+                    if (existingIndex >= 0)
+                        responseContents[existingIndex] = infoContent;
+                    else
+                        responseContents.Add(infoContent);
+                    break;
+
+                case FunctionCallContent { CallId: "ToolCallInfo" } toolCallContent:
+                    // Accumulate tool call info — each call is a separate entry
+                    responseContents.Add(toolCallContent);
+                    break;
+
+                case FunctionCallContent { CallId: "RenderAdaptiveCardAsync" } cardContent:
+                    messages.Add(new ChatMessage(ChatRole.Assistant, [cardContent]));
+                    break;
+            }
+        }
+    }
+
+    private async Task ResetConversationAsync()
+    {
+        // Cancel any in-progress streaming
+        currentResponseCancellation?.Cancel();
+        currentResponseCancellation?.Dispose();
+        currentResponseCancellation = null;
+
+        // Clean up in-progress message without saving it
+        currentResponseMessage = null;
+        isWaitingForResponse = false;
+        isProcessing = false;
+
+        messages.Clear();
+
+        // Reset the server-side conversation so the next message starts fresh
+        try
+        {
+            await CopilotStudioClient.ResetConversationAsync();
+        }
+        catch
+        {
+            // If reset fails, the next message will still attempt to start a new conversation
+        }
+
+        await chatInput!.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        currentResponseCancellation?.Cancel();
+        currentResponseCancellation?.Dispose();
+    }
+}
